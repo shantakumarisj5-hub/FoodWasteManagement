@@ -1,0 +1,25 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand-primary: #F472B6; /* Elegant Light Pink / Rose 400 */
+  --color-brand-secondary: #FB7185; /* Soft Coral Rose */
+  --color-brand-dark: #1E1B4B; /* Deep Midnight Navy for rich contrast text */
+  --color-brand-light: #FFF5F5; /* Creamy white background with a touch of rose warmness */
+  --color-brand-accent: #C084FC;
+}
+
+body {
+  background-color: #FFF5F5;
+  color: #1E1B4B;
+  font-family: 'Inter', sans-serif;
+  min-height: 100vh;
+  margin: 0;
+}
+
+/* Luxury Glassmorphism Utilities */
+.glass-panel {
+  background: rgba(255, 255, 255, 0.8);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+}

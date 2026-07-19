@@ -1,0 +1,41 @@
+import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import Navbar from './components/layout/Navbar';
+import Landing from './pages/public/Landing';
+import DashboardHub from './pages/dashboard/DashboardHub';
+import About from './pages/public/About';
+import Contact from './pages/public/Contact';
+import NotFound from './pages/NotFound';
+import Login from './pages/auth/Login';
+import Register from './pages/auth/Register';
+import ProtectedRoute from './components/routes/ProtectedRoute';
+import { AuthProvider } from './context/AuthContext';
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <Router>
+        <div className="min-h-screen flex flex-col bg-brand-light">
+          {/* Navbar is nested safely INSIDE the Router now */}
+          <Navbar />
+          
+          <main className="flex-grow">
+            <Routes>
+              <Route path="/" element={<Landing />} />
+              <Route path="/about" element={<About />} />
+              <Route path="/contact" element={<Contact />} />
+              <Route path="/login" element={<Login />} />
+              <Route path="/register" element={<Register />} />
+              
+              {/* Dashboard is secured by the dynamic session manager wrapper */}
+              <Route element={<ProtectedRoute />}>
+                <Route path="/dashboard" element={<DashboardHub />} />
+              </Route>
+              
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </main>
+        </div>
+      </Router>
+    </AuthProvider>
+  );
+}
