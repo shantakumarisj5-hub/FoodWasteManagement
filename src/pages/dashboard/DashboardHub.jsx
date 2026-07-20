@@ -1,79 +1,110 @@
-import { useState } from 'react';
-import { LayoutDashboard, PlusCircle, Radio, Settings, ShieldCheck, User } from 'lucide-react';
-import AvailableDonations from '../donations/AvailableDonations';
-import PostDonation from '../restaurant/PostDonation';
+import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom'; // 1. Added import
 import { useAuth } from '../../context/AuthContext';
+import { supabase } from '../../config/supabaseClient';
+import PostDonation from '../restaurant/PostDonation';
+import RestaurantDashboard from '../restaurant/RestaurantDashboard';
+import NgoDashboard from '../ngo/NgoDashboard';
+import { Utensils } from 'lucide-react';
 
 export default function DashboardHub() {
-  const [activeTab, setActiveTab] = useState('feed'); // 'feed' or 'post'
-  const { user } = useAuth();
+  const { userProfile } = useAuth();
+  const navigate = useNavigate(); // 2. Initialized navigate
+  const isNGO = userProfile?.role === 'ngo';
+
+  const [donations, setDonations] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [editingItem, setEditingItem] = useState(null);
+
+  // Fetch live donations list from Supabase
+  const fetchDonations = async () => {
+    setLoading(true);
+    const { data, error } = await supabase
+      .from('donations')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (!error && data) setDonations(data);
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    fetchDonations();
+    
+    const channel = supabase
+      .channel('donations_realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'donations' }, () => {
+        fetchDonations();
+      })
+      .subscribe();
+
+    return () => supabase.removeChannel(channel);
+  }, []);
+
+  if (editingItem) {
+    return (
+      <div className="pt-28 pb-16 px-6 min-h-screen bg-slate-50">
+        <PostDonation 
+          editListing={editingItem} 
+          onCancelEdit={() => setEditingItem(null)} 
+          onSuccessCallback={() => { setEditingItem(null); fetchDonations(); }} 
+        />
+      </div>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-slate-50/50 pt-24 flex flex-col lg:flex-row">
-      
-      {/* Dynamic Command Sidebar Panel */}
-      <aside className="w-full lg:w-64 bg-white border-b lg:border-b-0 lg:border-r border-slate-200/60 p-6 space-y-6 shrink-0">
-        <div>
-          <span className="text-xs font-bold text-slate-400 uppercase tracking-widest">Management Hub</span>
-          <h2 className="text-lg font-black text-brand-dark mt-0.5">Console Workspace</h2>
+    <div className="min-h-screen bg-slate-50/50 pt-28 pb-16 px-6">
+      <div className="max-w-6xl mx-auto space-y-8">
+        
+        {/* DASHBOARD HEADER */}
+        <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div>
+            <span className={`px-3 py-1 rounded-full text-xs font-black uppercase ${isNGO ? 'bg-purple-100 text-purple-700' : 'bg-emerald-100 text-emerald-700'}`}>
+              {isNGO ? '🏛️ NGO Portal' : '🍽️ Restaurant Portal'}
+            </span>
+            <h1 className="text-2xl font-black text-slate-800 mt-2">{userProfile?.orgName || 'Dashboard'}</h1>
+            <p className="text-slate-500 text-xs mt-1">Real-time surplus food redistribution tracking network.</p>
+          </div>
           
-          {/* Advanced Profile Info Integration Widget */}
-          {user && (
-            <div className="flex items-center gap-1.5 mt-2 px-2.5 py-1.5 bg-slate-50 border border-slate-100 rounded-xl text-[11px] font-medium text-slate-500 max-w-full">
-              <User size={12} className="text-brand-primary shrink-0" />
-              <span className="truncate">{user.email}</span>
-            </div>
+          {!isNGO && (
+            <button 
+              onClick={() => navigate('/donations')} // 3. Updated onClick to redirect
+              className="px-5 py-3 bg-slate-800 text-white rounded-2xl text-xs font-bold hover:bg-slate-900 transition-all flex items-center gap-2"
+            >
+              <Utensils size={16} /> Post New Food Batch
+            </button>
           )}
         </div>
 
-        <nav className="flex lg:flex-col gap-2 overflow-x-auto lg:overflow-visible pb-3 lg:pb-0 scrollbar-none">
-          <button
-            onClick={() => setActiveTab('feed')}
-            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'feed'
-                ? 'bg-brand-light text-brand-primary shadow-sm shadow-pink-100'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <Radio size={18} />
-            <span>NGO Claims Feed</span>
-          </button>
+        {/* FEED SECTION */}
+        <div className="space-y-4">
+          <h2 className="text-lg font-black text-slate-800 tracking-tight">
+            {isNGO ? 'Available Food Listings & Active Claims' : 'Your Managed Food Inventory'}
+          </h2>
 
-          <button
-            onClick={() => setActiveTab('post')}
-            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'post'
-                ? 'bg-brand-light text-brand-primary shadow-sm shadow-pink-100'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <PlusCircle size={18} />
-            <span>Add Surplus Item</span>
-          </button>
-        </nav>
-
-        <div className="hidden lg:block pt-6 border-t border-slate-100 space-y-4">
-          <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 space-y-2">
-            <div className="flex items-center gap-2 text-brand-dark font-bold text-xs uppercase tracking-wider">
-              <ShieldCheck size={14} className="text-brand-primary" />
-              <span>Verified Node</span>
+          {loading ? (
+            <div className="text-center py-12 text-slate-400 font-medium">Loading live feed...</div>
+          ) : donations.length === 0 ? (
+            <div className="text-center py-12 bg-white rounded-3xl border border-dashed text-slate-400 font-medium">
+              No food listings available at the moment.
             </div>
-            <p className="text-[11px] text-slate-500 leading-relaxed">
-              Connected securely to the secure local FoodBridge distribution mesh network layer.
-            </p>
-          </div>
+          ) : isNGO ? (
+            <NgoDashboard 
+              donations={donations} 
+              userProfile={userProfile} 
+              onRefresh={fetchDonations}
+            />
+          ) : (
+            <RestaurantDashboard 
+              donations={donations} 
+              onRefresh={fetchDonations} 
+              onEditItem={(item) => setEditingItem(item)}
+            />
+          )}
         </div>
-      </aside>
 
-      {/* Main Workspace Dynamic Active Content Area */}
-      <main className="flex-grow overflow-y-auto">
-        {activeTab === 'feed' ? (
-          <div className="-mt-16"><AvailableDonations /></div>
-        ) : (
-          <div className="-mt-16"><PostDonation /></div>
-        )}
-      </main>
-
+      </div>
     </div>
   );
 }

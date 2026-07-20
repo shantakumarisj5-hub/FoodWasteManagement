@@ -1,6 +1,6 @@
 import { motion } from 'framer-motion';
 import { Heart, ShieldCheck, ArrowRight, Activity, Building2, Store } from 'lucide-react';
-import { mockStats } from '../../data/mockData';
+import { Link } from 'react-router-dom';
 
 export default function Landing() {
   const fadeInUp = {
@@ -14,7 +14,7 @@ export default function Landing() {
       
       {/* Background Decorative Mesh Orbs */}
       <div className="absolute top-0 left-1/4 w-96 h-96 bg-pink-200/30 rounded-full blur-3xl -z-10 pointer-events-none" />
-  <div className="absolute top-20 right-1/4 w-80 h-80 bg-rose-200/20 rounded-full blur-3xl -z-10 pointer-events-none" />
+      <div className="absolute top-20 right-1/4 w-80 h-80 bg-rose-200/20 rounded-full blur-3xl -z-10 pointer-events-none" />
 
       {/* Hero Section */}
       <section className="max-w-7xl mx-auto px-6 py-12 text-center lg:text-left lg:grid lg:grid-cols-12 lg:gap-12 items-center">
@@ -36,13 +36,19 @@ export default function Landing() {
           </p>
 
           <div className="flex flex-col sm:flex-row gap-4 justify-center lg:justify-start pt-4">
-            <button className="group px-8 py-4 bg-brand-primary text-white font-bold rounded-xl shadow-md hover:bg-emerald-600 transition-all flex items-center justify-center gap-2 cursor-pointer">
+            <Link 
+              to="/register" 
+              className="group px-8 py-4 bg-brand-primary text-white font-bold rounded-xl shadow-md hover:bg-emerald-600 transition-all flex items-center justify-center gap-2 cursor-pointer"
+            >
               <span>Donate Surplus Now</span>
               <ArrowRight size={18} className="group-hover:translate-x-1 transition-transform" />
-            </button>
-            <button className="px-8 py-4 bg-white text-brand-dark border border-slate-200 font-semibold rounded-xl shadow-sm hover:bg-slate-50 transition-all flex items-center justify-center gap-2 cursor-pointer">
+            </Link>
+            <Link 
+              to="/dashboard" 
+              className="px-8 py-4 bg-white text-brand-dark border border-slate-200 font-semibold rounded-xl shadow-sm hover:bg-slate-50 transition-all flex items-center justify-center gap-2 cursor-pointer"
+            >
               Explore Available Claims
-            </button>
+            </Link>
           </div>
         </div>
 

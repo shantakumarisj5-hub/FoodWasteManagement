@@ -5,19 +5,18 @@ import DashboardHub from './pages/dashboard/DashboardHub';
 import About from './pages/public/About';
 import Contact from './pages/public/Contact';
 import NotFound from './pages/NotFound';
-import Login from './pages/auth/Login';
+import Login from './pages/auth/Login'; 
 import Register from './pages/auth/Register';
 import ProtectedRoute from './components/routes/ProtectedRoute';
 import { AuthProvider } from './context/AuthContext';
+import AvailableDonations from './pages/donations/AvailableDonations';
 
 export default function App() {
   return (
     <AuthProvider>
       <Router>
         <div className="min-h-screen flex flex-col bg-brand-light">
-          {/* Navbar is nested safely INSIDE the Router now */}
           <Navbar />
-          
           <main className="flex-grow">
             <Routes>
               <Route path="/" element={<Landing />} />
@@ -25,8 +24,8 @@ export default function App() {
               <Route path="/contact" element={<Contact />} />
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
-              
-              {/* Dashboard is secured by the dynamic session manager wrapper */}
+              <Route path="/donations" element={<AvailableDonations />} />
+              {/* Authenticated Dashboard Hub */}
               <Route element={<ProtectedRoute />}>
                 <Route path="/dashboard" element={<DashboardHub />} />
               </Route>
@@ -38,4 +37,4 @@ export default function App() {
       </Router>
     </AuthProvider>
   );
-}
+} 

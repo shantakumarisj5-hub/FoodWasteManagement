@@ -1,5 +1,5 @@
 import { X, ShieldCheck, Camera, AlertOctagon, RefreshCw, Sparkles, Loader2 } from 'lucide-react';
-import { useState, useMemo, useRef } from 'react';
+import { useState, useRef } from 'react';
 import { supabase } from '../../config/supabaseClient';
 
 export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) {
@@ -9,7 +9,7 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
   
   const [cameraActive, setCameraActive] = useState(false);
   const [capturedNgoImage, setCapturedNgoImage] = useState(null);
-  const [isScanning, setIsScanning] = useState(false); // Added for simulated AI evaluation scan
+  const [isScanning, setIsScanning] = useState(false);
   const [showRejectForm, setShowRejectForm] = useState(false);
   const [rejectionNotes, setRejectionNotes] = useState('');
   const [networkLoading, setNetworkLoading] = useState(false);
@@ -17,11 +17,10 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
 
-  const SECURE_OTP = useMemo(() => {
-    if (!donation?.id) return "0000";
-    const hash = String(donation.id).split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
-    return String((hash * 73) % 9000 + 1000); 
-  }, [donation?.id]);
+  // Derive title/restaurant cleanly from both casing conventions
+  const foodTitle = donation?.food_type || donation?.foodType || donation?.title || 'Surplus Food Batch';
+  const restaurantName = donation?.restaurant_name || donation?.restaurantName || 'Local Restaurant';
+  const expectedOtp = donation?.otp_code;
 
   const startNgoCamera = async () => {
     setCameraActive(true);
@@ -39,8 +38,8 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
     if (videoRef.current && canvasRef.current) {
       const video = videoRef.current;
       const canvas = canvasRef.current;
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
       canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
       
       const imageData = canvas.toDataURL('image/jpeg');
@@ -58,13 +57,43 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
     }
   };
 
-  const handleVerifyOTP = (e) => {
+  const handleVerifyOTP = async (e) => {
     e.preventDefault();
-    if (otpInput === SECURE_OTP) {
-      setErrorMessage('');
-      setCurrentSubStage('camera-inspection'); 
-    } else {
-      setErrorMessage('Invalid operational security passcode handshake parameters.');
+    setErrorMessage('');
+
+    // If expectedOtp is passed from parent props, compare directly
+    if (expectedOtp) {
+      if (otpInput.trim() === String(expectedOtp).trim()) {
+        setCurrentSubStage('camera-inspection');
+        return;
+      } else {
+        setErrorMessage('Invalid OTP passcode. Please check the code provided on the NGO Pickup Pass.');
+        return;
+      }
+    }
+
+    // Fallback: Check direct against database
+    setNetworkLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from('donations')
+        .select('otp_code')
+        .eq('id', donation.id)
+        .single();
+
+      if (error) throw error;
+
+      if (data && String(data.otp_code).trim() === otpInput.trim()) {
+        setCurrentSubStage('camera-inspection');
+      } else {
+        setErrorMessage('Invalid OTP passcode. Please verify with the pickup person.');
+      }
+    } catch (err) {
+      setErrorMessage('Verification system offline. Please re-try.');
+    <p className={`text-xs ${someCondition ? 'text-emerald-600' : 'text-slate-600'} font-bold`}>
+    </p>
+    
+      setNetworkLoading(false);
     }
   };
 
@@ -124,13 +153,13 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
         {/* Modal Top Header */}
         <div className="flex items-start justify-between mb-4">
           <div>
-            <span className="text-[10px] font-black tracking-widest uppercase px-2.5 py-1 bg-pink-50 text-brand-primary rounded-full">
+            <span className="text-[10px] font-black tracking-widest uppercase px-2.5 py-1 bg-emerald-50 text-emerald-700 rounded-full">
               Verification Workspace
             </span>
-            <h3 className="text-xl font-black text-brand-dark mt-2 tracking-tight">{donation?.foodType}</h3>
-            <p className="text-xs text-slate-500 mt-0.5">{donation?.restaurantName}</p>
+            <h3 className="text-xl font-black text-slate-800 mt-2 tracking-tight">{foodTitle}</h3>
+            <p className="text-xs text-slate-500 mt-0.5">{restaurantName}</p>
           </div>
-          <button onClick={onClose} className="p-1.5 hover:bg-slate-100 rounded-xl text-slate-400 hover:text-brand-dark transition-colors cursor-pointer">
+          <button onClick={onClose} className="p-1.5 hover:bg-slate-100 rounded-xl text-slate-400 hover:text-slate-800 transition-colors cursor-pointer">
             <X size={20} />
           </button>
         </div>
@@ -140,24 +169,28 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
         {/* STEP 1: OTP HANDSHAKE */}
         {currentSubStage === 'otp-verification' && (
           <div className="bg-slate-50 border border-slate-100 rounded-2xl p-5 space-y-4 animate-in fade-in duration-200">
-            <div className="flex items-center justify-between text-xs font-bold text-brand-dark">
+            <div className="flex items-center justify-between text-xs font-bold text-slate-800">
               <div className="flex items-center gap-2">
                 <ShieldCheck size={16} className="text-emerald-600" />
-                <span>Secure Handshake Verification PIN</span>
+                <span>Handover OTP Code Verification</span>
               </div>
-              <span className="bg-brand-primary/10 text-brand-primary px-2.5 py-0.5 rounded-md font-mono text-[11px]">
-                Gate PIN: {SECURE_OTP}
-              </span>
             </div>
             
             <form onSubmit={handleVerifyOTP} className="flex gap-2">
               <input 
-                type="text" maxLength={4} value={otpInput} onChange={(e) => setOtpInput(e.target.value)}
-                placeholder={`Type verification pin code to proceed...`} 
-                className="w-full text-xs font-bold px-3 py-3 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-brand-primary text-brand-dark text-center font-mono tracking-widest"
+                type="text" 
+                maxLength={4} 
+                value={otpInput} 
+                onChange={(e) => setOtpInput(e.target.value)}
+                placeholder="Type 4-digit code..." 
+                className="w-full text-xs font-bold px-3 py-3 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-500 text-slate-800 text-center font-mono tracking-widest"
               />
-              <button type="submit" className="px-5 py-2 bg-brand-primary text-white text-xs font-bold rounded-xl hover:bg-pink-600 transition-all cursor-pointer shadow-sm">
-                Verify
+              <button 
+                type="submit" 
+                disabled={networkLoading}
+                className="px-5 py-2 bg-emerald-600 text-white text-xs font-bold rounded-xl hover:bg-emerald-700 transition-all cursor-pointer shadow-sm"
+              >
+                {networkLoading ? 'Verifying...' : 'Verify Code'}
               </button>
             </form>
           </div>
@@ -167,14 +200,14 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
         {currentSubStage === 'camera-inspection' && !showRejectForm && (
           <div className="space-y-4 animate-in slide-in-from-right-4 duration-200">
             <div className="p-3 bg-amber-50 rounded-xl border border-amber-100 text-[11px] text-amber-800 font-medium">
-              📷 <strong>PIN Verified.</strong> Take an inspection photo of the food batch items below to unlock the condition validations.
+              📷 <strong>OTP Verified!</strong> Capture an inspection snapshot of the food container before final pickup logging.
             </div>
 
             <div className="relative border border-slate-200 bg-slate-50 rounded-xl overflow-hidden h-48 flex flex-col items-center justify-center">
               {cameraActive ? (
                 <div className="absolute inset-0 bg-black">
                   <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
-                  <button type="button" onClick={captureNgoPhoto} className="absolute bottom-3 left-1/2 -translate-x-1/2 px-4 py-1.5 bg-brand-primary text-white text-[10px] font-bold rounded-full shadow-md">
+                  <button type="button" onClick={captureNgoPhoto} className="absolute bottom-3 left-1/2 -translate-x-1/2 px-4 py-1.5 bg-emerald-600 text-white text-[10px] font-bold rounded-full shadow-md">
                     Capture Photo
                   </button>
                 </div>
@@ -182,21 +215,20 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
                 <div className="absolute inset-0">
                   <img src={capturedNgoImage} alt="NGO check sample" className="w-full h-full object-cover" />
                   {!isScanning && (
-                    <button type="button" onClick={startNgoCamera} className="absolute bottom-2 right-2 p-1.5 bg-white/90 text-brand-dark rounded-lg text-[10px] font-bold shadow flex items-center gap-1">
+                    <button type="button" onClick={startNgoCamera} className="absolute bottom-2 right-2 p-1.5 bg-white/90 text-slate-800 rounded-lg text-[10px] font-bold shadow flex items-center gap-1">
                       <RefreshCw size={12}/> Retake
                     </button>
                   )}
                   
-                  {/* Simulated Scan Overlay Overlay Layer */}
                   {isScanning && (
                     <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-[1px] flex flex-col items-center justify-center gap-2 text-white">
                       <Loader2 size={24} className="animate-spin text-white" />
-                      <span className="text-[10px] font-bold tracking-wider uppercase">Running AI Visual Freshness Check...</span>
+                      <span className="text-[10px] font-bold tracking-wider uppercase">Running Visual Freshness Scan...</span>
                     </div>
                   )}
                 </div>
               ) : (
-                <button type="button" onClick={startNgoCamera} className="px-4 py-2 bg-brand-dark text-white text-xs font-bold rounded-xl flex items-center gap-2">
+                <button type="button" onClick={startNgoCamera} className="px-4 py-2 bg-slate-800 text-white text-xs font-bold rounded-xl flex items-center gap-2">
                   <Camera size={14}/> Open Inspection Lens
                 </button>
               )}
@@ -212,12 +244,11 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
                   <span>AI Freshness Analysis Diagnostic</span>
                 </div>
                 <p className="text-[11px] text-slate-600 leading-relaxed">
-                  Visual indicators suggest the food match properties are intact. <strong>Food appears Fresh</strong> and safe for immediate distribution pipelines.
+                  Visual indicators suggest food packaging is intact and safe for immediate distribution.
                 </p>
               </div>
             )}
 
-            {/* CRITICAL CHANGE: Accept/Reject decision buttons only render BELOW the camera window IF a snapshot is captured */}
             {capturedNgoImage && !isScanning && (
               <div className="grid grid-cols-2 gap-3 pt-2 animate-in fade-in duration-300">
                 <button 
@@ -244,18 +275,18 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
 
         {/* REJECTION REASON SUBFORM */}
         {currentSubStage === 'camera-inspection' && showRejectForm && (
-          <form onSubmit={handleFinalRejection} className="space-y-4 animate-in face-in duration-200">
+          <form onSubmit={handleFinalRejection} className="space-y-4 animate-in fade-in duration-200">
             <div className="p-3 bg-rose-50 rounded-xl border border-rose-100 text-[11px] text-rose-800 font-bold flex items-center gap-2">
               <AlertOctagon size={16} className="text-rose-600 shrink-0"/>
               <span>Mandatory Rejection Log Required</span>
             </div>
             
             <div className="space-y-1.5">
-              <label className="text-[10px] font-black text-brand-dark uppercase tracking-wider block">Provide Detailed Rejection Reasoning</label>
+              <label className="text-[10px] font-black text-slate-700 uppercase tracking-wider block">Provide Rejection Reason</label>
               <textarea 
                 required rows={3} value={rejectionNotes} onChange={(e) => setRejectionNotes(e.target.value)}
-                placeholder="Describe why food is not fresh (e.g. bad smell, damaged container)..." 
-                className="w-full text-xs p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-brand-primary text-brand-dark"
+                placeholder="Describe why food was rejected (e.g. damaged container, expired)..." 
+                className="w-full text-xs p-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-500 text-slate-800"
               />
             </div>
             
@@ -272,8 +303,8 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
         {currentSubStage === 'completed' && (
           <div className="p-6 bg-emerald-50/60 border border-emerald-100 rounded-2xl text-center space-y-3 animate-in zoom-in-95 duration-200">
             <div className="w-12 h-12 bg-emerald-500 rounded-full flex items-center justify-center text-white mx-auto shadow-md">✓</div>
-            <h4 className="font-black text-brand-dark text-sm">Collection Completed!</h4>
-            <p className="text-xs text-slate-600 max-w-xs mx-auto leading-relaxed">Handshake verified and cloud logs closed successfully.</p>
+            <h4 className="font-black text-slate-800 text-sm">Handover Completed!</h4>
+            <p className="text-xs text-slate-600 max-w-xs mx-auto leading-relaxed">Transaction verified and logged into database.</p>
           </div>
         )}
 
@@ -281,8 +312,8 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
         {currentSubStage === 'rejected' && (
           <div className="p-6 bg-rose-50/60 border border-rose-100 rounded-2xl text-center space-y-3 animate-in zoom-in-95 duration-200">
             <div className="w-12 h-12 bg-rose-600 rounded-full flex items-center justify-center text-white mx-auto shadow-md">✕</div>
-            <h4 className="font-black text-brand-dark text-sm">Batch Transfer Rejected</h4>
-            <p className="text-xs text-slate-600 max-w-xs mx-auto leading-relaxed">Incident parameters successfully transmitted to dashboard registries.</p>
+            <h4 className="font-black text-slate-800 text-sm">Batch Transfer Rejected</h4>
+            <p className="text-xs text-slate-600 max-w-xs mx-auto leading-relaxed">Rejection reason logged and item relisted.</p>
           </div>
         )}
 
