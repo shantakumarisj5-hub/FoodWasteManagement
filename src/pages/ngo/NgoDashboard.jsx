@@ -41,6 +41,9 @@ const getNgoCoords = (item) => ({
 
 const generatePickupOtp = () => String(Math.floor(1000 + Math.random() * 9000));
 
+const DONATION_SELECT =
+  'id,title,food_type,restaurant_name,quantity,pickup_address,location,expires_at,expires_in,food_category,prepared_time,image,image_url,food_image_data,user_id,status,lat,lng,latitude,longitude,created_at,claimed_by,claimed_at,ngo_lat,ngo_lng,ngo_latitude,ngo_longitude,ngo_id,ngo_name,ngo_email,ngo_phone,rejection_reason,otp_code,pickup_otp,condition_status,completed_at';
+
 function FoodImage({ item }) {
   const imageSrc = item.image || item.image_url || item.food_image_data;
   if (!imageSrc) return null;
@@ -107,54 +110,96 @@ export default function NgoDashboard() {
       .catch(err => console.log('Could not auto-fetch NGO GPS:', err));
   }, []);
 
-  const fetchDonations = useCallback(async () => {
+  const getNgoIdentifiers = useCallback(() => new Set([
+    user?.id,
+    userProfile?.id,
+    userProfile?.email,
+    userProfile?.orgName,
+  ].filter(Boolean)), [user, userProfile]);
+
+  const isClaimedByCurrentNgo = useCallback((item) => {
+    const identifiers = getNgoIdentifiers();
+    return (
+      identifiers.has(item.claimed_by) ||
+      identifiers.has(item.ngo_id) ||
+      identifiers.has(item.ngo_email) ||
+      identifiers.has(item.ngo_name)
+    );
+  }, [getNgoIdentifiers]);
+
+  const applyDonationLists = useCallback((rows) => {
+    setAvailableDonations(rows.filter(item => normalizeStatus(item.status) === 'available'));
+    setClaimedDonations(rows.filter(isClaimedByCurrentNgo));
+  }, [isClaimedByCurrentNgo]);
+
+  const fetchDonations = useCallback(async (showLoader = false) => {
     try {
       if (!user) return;
       setErrorMsg('');
-      setLoading(true);
+      if (showLoader) setLoading(true);
 
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('donations')
-        .select('*')
-        .order('created_at', { ascending: false });
+        .select(DONATION_SELECT)
+        .order('created_at', { ascending: false })
+        .limit(150);
+
+      if (error && /column|schema cache|could not find/i.test(error.message || '')) {
+        ({ data, error } = await supabase
+          .from('donations')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(150));
+      }
 
       if (error) throw error;
 
-      const rows = data || [];
-      const identifiers = new Set([
-        user.id,
-        userProfile?.id,
-        userProfile?.email,
-        userProfile?.orgName,
-      ].filter(Boolean));
-
-      setAvailableDonations(rows.filter(item => normalizeStatus(item.status) === 'available'));
-      setClaimedDonations(rows.filter(item =>
-        identifiers.has(item.claimed_by) ||
-        identifiers.has(item.ngo_id) ||
-        identifiers.has(item.ngo_email) ||
-        identifiers.has(item.ngo_name)
-      ));
+      applyDonationLists(data || []);
     } catch (err) {
       console.error(err);
       setErrorMsg(err.message || 'Failed to fetch food listings.');
     } finally {
       setLoading(false);
     }
-  }, [user, userProfile]);
+  }, [applyDonationLists, user]);
 
   useEffect(() => {
-    const timer = window.setTimeout(fetchDonations, 0);
+    fetchDonations(false);
+  }, [fetchDonations]);
+
+  useEffect(() => {
     const subscription = supabase
       .channel('ngo_donations_channel')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'donations' }, fetchDonations)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'donations' }, (payload) => {
+        const changedDonation = payload.new;
+        const oldDonation = payload.old;
+
+        if (payload.eventType === 'DELETE') {
+          setAvailableDonations((current) => current.filter(item => item.id !== oldDonation.id));
+          setClaimedDonations((current) => current.filter(item => item.id !== oldDonation.id));
+          return;
+        }
+
+        if (!changedDonation?.id) return;
+
+        setAvailableDonations((current) => {
+          const withoutChanged = current.filter(item => item.id !== changedDonation.id);
+          if (normalizeStatus(changedDonation.status) !== 'available') return withoutChanged;
+          return [changedDonation, ...withoutChanged].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+        });
+
+        setClaimedDonations((current) => {
+          const withoutChanged = current.filter(item => item.id !== changedDonation.id);
+          if (!isClaimedByCurrentNgo(changedDonation)) return withoutChanged;
+          return [changedDonation, ...withoutChanged].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+        });
+      })
       .subscribe();
 
     return () => {
-      window.clearTimeout(timer);
       supabase.removeChannel(subscription);
     };
-  }, [fetchDonations]);
+  }, [isClaimedByCurrentNgo]);
 
   useEffect(() => {
     if (!ngoCoords) return undefined;
@@ -216,9 +261,12 @@ export default function NgoDashboard() {
 
       if (error) throw error;
 
+      const claimedDonation = { ...donation, ...claimPayload };
       setOtpMap(prev => ({ ...prev, [donation.id]: pickupOtp }));
+      setAvailableDonations((current) => current.filter(item => item.id !== donation.id));
+      setClaimedDonations((current) => [claimedDonation, ...current.filter(item => item.id !== donation.id)]);
       setSuccessMsg(`Claim requested for ${donation.restaurant_name || 'restaurant'}. Share this Pickup OTP (${pickupOtp}) with the restaurant upon arrival to complete verification.`);
-      await fetchDonations();
+      fetchDonations(false);
     } catch (err) {
       console.error(err);
       setErrorMsg(err.message || 'Failed to claim donation.');
@@ -298,7 +346,7 @@ export default function NgoDashboard() {
         </div>
         <button
           type="button"
-          onClick={fetchDonations}
+          onClick={() => fetchDonations(true)}
           className="px-4 py-2.5 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer"
         >
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh Feed
