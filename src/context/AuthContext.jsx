@@ -1,5 +1,7 @@
+/* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useEffect, useState } from 'react';
 import { supabase } from '../config/supabaseClient';
+import { USER_ROLES, VERIFICATION_STATUS } from '../constants/auth';
 
 const AuthContext = createContext({});
 
@@ -8,39 +10,93 @@ export const AuthProvider = ({ children }) => {
   const [userProfile, setUserProfile] = useState(null);
   const [loading, setLoading] = useState(true);
 
+
   const fetchProfile = async (sessionUser) => {
     if (!sessionUser) {
       setUserProfile(null);
-      return;
+      return null;
     }
-    // Pull extra metadata stored during registration or fallback to user_metadata
-    const metadata = sessionUser.user_metadata || {};
-    setUserProfile({
-      id: sessionUser.id,
-      email: sessionUser.email,
-      role: metadata.role || 'restaurant', // 'restaurant' or 'ngo'
-      orgName: metadata.orgName || metadata.restaurantName || 'Organization Partner',
-      phone: metadata.phone || 'N/A',
-      address: metadata.address || 'Local Region',
-    });
+
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', sessionUser.id)
+      .single();
+
+    if (error) {
+      const metadata = sessionUser.user_metadata || {};
+      const fallbackProfile = {
+        id: sessionUser.id,
+        email: sessionUser.email,
+        role: metadata.role || USER_ROLES.RESTAURANT,
+        orgName: metadata.organization_name || metadata.orgName || 'Organization Partner',
+        organizationName: metadata.organization_name || metadata.orgName || 'Organization Partner',
+        phone: metadata.phone || '',
+        address: metadata.address || '',
+        verificationStatus: VERIFICATION_STATUS.VERIFIED,
+      };
+
+      const { error: insertError } = await supabase.from('profiles').insert([{
+        id: fallbackProfile.id,
+        email: fallbackProfile.email,
+        role: fallbackProfile.role,
+        organization_name: fallbackProfile.organizationName,
+        phone: fallbackProfile.phone,
+        address: fallbackProfile.address,
+        verification_status: fallbackProfile.verificationStatus,
+      }]);
+
+      if (insertError) {
+        console.warn('Profile auto-create failed, using session metadata fallback:', insertError);
+      }
+
+      setUserProfile(fallbackProfile);
+      return fallbackProfile;
+    }
+
+    const profile = {
+      id: data.id,
+      email: data.email || sessionUser.email,
+      role: data.role || USER_ROLES.RESTAURANT,
+      orgName: data.organization_name || 'Organization Partner',
+      organizationName: data.organization_name || 'Organization Partner',
+      phone: data.phone || '',
+      address: data.address || '',
+      verificationStatus: data.verification_status || VERIFICATION_STATUS.PENDING,
+    };
+
+    setUserProfile(profile);
+    return profile;
   };
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
-      if (session?.user) fetchProfile(session.user);
-      setLoading(false);
-    });
+    let active = true;
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      setUser(session?.user ?? null);
-      if (session?.user) await fetchProfile(session.user);
-      else setUserProfile(null);
+      const currentUser = session?.user ?? null;
+      if (!active) return;
+      
+      setUser(currentUser);
+      if (currentUser) {
+        // Only set global loader on initial load to prevent flashing of components
+        if (!userProfile) setLoading(true);
+        await fetchProfile(currentUser);
+      } else {
+        setUserProfile(null);
+      }
       setLoading(false);
     });
-
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const refreshProfile = async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    return fetchProfile(session?.user ?? null);
+  };
 
   const signUp = (email, password, metadata = {}) => 
     supabase.auth.signUp({ 
@@ -53,8 +109,8 @@ export const AuthProvider = ({ children }) => {
   const signOut = () => supabase.auth.signOut();
 
   return (
-    <AuthContext.Provider value={{ user, userProfile, loading, signUp, signIn, signOut }}>
-      {!loading && children}
+    <AuthContext.Provider value={{ user, userProfile, loading, signUp, signIn, signOut, refreshProfile }}>
+      {children}
     </AuthContext.Provider>
   );
 };

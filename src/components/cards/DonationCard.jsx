@@ -1,103 +1,197 @@
-import React from 'react';
-import { Utensils, MapPin, KeyRound, Check } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext';
+import { useEffect, useState } from 'react';
+import { CheckCircle, Clock, MapPin, ShieldAlert, XCircle } from 'lucide-react';
+import { MapContainer, Marker, Polyline, Popup, TileLayer } from 'react-leaflet';
+import 'leaflet/dist/leaflet.css';
 
-export default function DonationCard({ rawItem, onClaim, onAccept, onVerifyClick }) {
-  const { userProfile } = useAuth();
+const normalizeStatus = (status) =>
+  String(status || 'available').trim().toLowerCase().replace(/\s+/g, '_');
 
-  // Normalize user role and status to avoid case-sensitivity bugs
-  const userRole = (userProfile?.role || '').toLowerCase();
-  const isNgo = userRole === 'ngo' || userRole === 'receiver';
+const asNumber = (...values) => {
+  for (const value of values) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+};
 
-  const status = (rawItem.status || 'Available').trim();
-  const lowerStatus = status.toLowerCase();
+export default function DonationCard({ rawItem, onClaim, onAccept, onReject, onVerifyClick }) {
+  const [timeLeft, setTimeLeft] = useState(rawItem.expires_in || 'Active');
+  const [showMiniMap, setShowMiniMap] = useState(false);
 
-  // Fallback field mappings
-  const foodType = rawItem.food_type || rawItem.title || 'Surplus Food';
-  const restaurantName = rawItem.restaurant_name || rawItem.donor_name || 'Local Kitchen';
-  const quantity = rawItem.quantity || 'Standard Batch';
-  const location = rawItem.location || rawItem.pickup_address || 'Davanagere Hub';
-  const imageUrl = rawItem.image || rawItem.image_url;
+  useEffect(() => {
+    if (!rawItem.expires_at) {
+      return undefined;
+    }
+
+    const updateCountdown = () => {
+      const diff = new Date(rawItem.expires_at).getTime() - Date.now();
+      if (diff <= 0) {
+        setTimeLeft('Expired');
+        return;
+      }
+
+      const hours = Math.floor(diff / 3600000);
+      const minutes = Math.floor((diff % 3600000) / 60000);
+      const seconds = Math.floor((diff % 60000) / 1000);
+      setTimeLeft(`${hours}h ${minutes}m ${seconds}s left`);
+    };
+
+    updateCountdown();
+    const interval = window.setInterval(updateCountdown, 1000);
+    return () => window.clearInterval(interval);
+  }, [rawItem.expires_at, rawItem.expires_in]);
+
+  const currentStatus = normalizeStatus(rawItem.status);
+  const restaurantLat = asNumber(rawItem.latitude, rawItem.lat) ?? 13.4674;
+  const restaurantLng = asNumber(rawItem.longitude, rawItem.lng) ?? 75.9218;
+  const ngoLat = asNumber(rawItem.ngo_latitude, rawItem.ngo_lat);
+  const ngoLng = asNumber(rawItem.ngo_longitude, rawItem.ngo_lng);
+  const restoCoords = [restaurantLat, restaurantLng];
+  const ngoCoords = ngoLat !== null && ngoLng !== null ? [ngoLat, ngoLng] : null;
+  const imageSrc = rawItem.image || rawItem.image_url || rawItem.food_image_data;
+  const pickupOtp = rawItem.otp_code || rawItem.pickup_otp;
+  const expiryLabel = rawItem.expires_at ? timeLeft : rawItem.expires_in || 'Active';
 
   return (
-    <div className="relative bg-white border border-slate-100 rounded-3xl p-5 shadow-sm space-y-4 flex flex-col justify-between hover:shadow-md transition-all">
-      
+    <div className="bg-white rounded-3xl border border-slate-100 shadow-sm p-5 space-y-4 flex flex-col justify-between">
       <div className="space-y-3">
-        {/* Food Image */}
-        {imageUrl ? (
-          <img src={imageUrl} alt={foodType} className="w-full h-44 object-cover rounded-2xl" />
-        ) : (
-          <div className="w-full h-36 bg-slate-100 rounded-2xl flex items-center justify-center text-slate-400">
-            <Utensils size={32} />
+        {imageSrc && (
+          <div className="w-full h-36 rounded-2xl overflow-hidden bg-slate-100 relative">
+            <img src={imageSrc} alt={rawItem.food_type || rawItem.title || 'Food batch'} className="w-full h-full object-cover" />
+            <span className="absolute top-2 left-2 px-2.5 py-0.5 bg-black/60 backdrop-blur-md text-white text-[10px] font-bold rounded-full uppercase">
+              {rawItem.food_category || 'Veg'}
+            </span>
           </div>
         )}
 
-        {/* Header Title & Status Badge */}
-        <div className="flex justify-between items-start gap-2">
-          <h3 className="font-extrabold text-slate-800 text-base">{foodType}</h3>
-          <span className={`text-[10px] font-black uppercase px-2.5 py-1 rounded-full shrink-0 ${
-            lowerStatus === 'available' ? 'bg-emerald-100 text-emerald-700' :
-            lowerStatus === 'claim requested' ? 'bg-amber-100 text-amber-700' :
-            lowerStatus === 'pickup pending' ? 'bg-blue-100 text-blue-700' :
-            'bg-slate-100 text-slate-600'
+        <div className="flex items-center justify-between gap-2">
+          <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider ${
+            currentStatus === 'available' ? 'bg-emerald-50 text-emerald-600' :
+            currentStatus.includes('claim') ? 'bg-amber-50 text-amber-600' :
+            currentStatus === 'pickup_pending' ? 'bg-indigo-50 text-indigo-600' :
+            currentStatus === 'rejected' ? 'bg-rose-50 text-rose-600' :
+            currentStatus === 'completed' ? 'bg-slate-100 text-slate-700' : 'bg-slate-100 text-slate-600'
           }`}>
-            {status}
+            {String(rawItem.status || 'available').replaceAll('_', ' ')}
           </span>
+          <div className="flex items-center gap-1 text-[11px] font-bold text-rose-600 bg-rose-50 px-2.5 py-1 rounded-full">
+            <Clock size={12} />
+            <span>{expiryLabel}</span>
+          </div>
         </div>
 
-        {/* Details */}
-        <p className="text-xs text-slate-500 font-medium">{restaurantName} • {quantity}</p>
-        
-        <div className="flex items-center gap-1 text-[11px] text-slate-400">
-          <MapPin size={12} /> {location}
+        <div>
+          <h3 className="text-lg font-black text-slate-800 capitalize">{rawItem.food_type || rawItem.title}</h3>
+          <p className="text-xs font-semibold text-slate-500">{rawItem.restaurant_name || 'Restaurant'} - Qty: {rawItem.quantity}</p>
+          {rawItem.prepared_time && (
+            <p className="text-[11px] font-bold text-slate-400 mt-1">Prepared: {rawItem.prepared_time}</p>
+          )}
         </div>
 
-        {/* GREEN OTP PASS - ONLY SHOWS TO NGO */}
-        {lowerStatus === 'pickup pending' && rawItem.otp_code && isNgo && (
-          <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-2xl space-y-1 text-center">
-            <span className="text-[10px] font-black uppercase text-emerald-600 tracking-wider">NGO Pickup Pass OTP</span>
-            <div className="text-2xl font-black text-emerald-800 tracking-widest">{rawItem.otp_code}</div>
-            <p className="text-[10px] text-emerald-600 font-medium">Show this code to the restaurant at pickup</p>
+        <div className="space-y-1.5">
+          <div className="text-xs font-bold text-slate-600 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1 truncate">
+              <MapPin size={14} className="text-emerald-600 shrink-0" />
+              <span className="truncate">{rawItem.pickup_address || rawItem.location || 'Pickup location'}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowMiniMap(!showMiniMap)}
+              className="text-[11px] text-emerald-600 underline font-extrabold shrink-0 cursor-pointer"
+            >
+              {showMiniMap ? 'Hide Map' : 'Show Map'}
+            </button>
+          </div>
+
+          {showMiniMap && (
+            <div className="h-36 w-full rounded-xl overflow-hidden border relative mt-2">
+              <MapContainer center={restoCoords} zoom={13} style={{ height: '100%', width: '100%' }} zoomControl={false} dragging={false}>
+                <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+                <Marker position={restoCoords}><Popup>Restaurant Location</Popup></Marker>
+                {ngoCoords && <Marker position={ngoCoords}><Popup>NGO Location</Popup></Marker>}
+                {ngoCoords && <Polyline positions={[restoCoords, ngoCoords]} color="#059669" weight={3} />}
+              </MapContainer>
+            </div>
+          )}
+        </div>
+
+        {ngoCoords && (
+          <div className="text-[11px] text-slate-500 bg-slate-50 border border-slate-100 p-2 rounded-xl font-semibold">
+            NGO GPS: {ngoCoords[0].toFixed(4)}, {ngoCoords[1].toFixed(4)}
+          </div>
+        )}
+
+        {currentStatus === 'rejected' && (
+          <div className="p-3 bg-rose-50 border border-rose-100 text-rose-700 text-xs rounded-xl font-medium space-y-1">
+            <div className="font-bold flex items-center gap-1"><XCircle size={14} /> Claim Rejected by Restaurant</div>
+            <div><strong className="font-semibold">Reason:</strong> {rawItem.rejection_reason || 'No specific reason provided.'}</div>
           </div>
         )}
       </div>
 
-      {/* Action Buttons */}
-      <div className="pt-2">
-        {lowerStatus === 'available' && (
+      <div className="pt-2 border-t border-slate-100 space-y-2">
+        {currentStatus === 'available' && (
           <button
-            onClick={() => onClaim && onClaim(rawItem.id)}
-            className="w-full py-2.5 bg-emerald-600 text-white font-bold text-xs rounded-xl hover:bg-emerald-700 cursor-pointer transition-all shadow-sm"
+            type="button"
+            onClick={onClaim}
+            className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-md transition-all cursor-pointer"
           >
-            Request Claim
+            Claim Donation
           </button>
         )}
 
-        {lowerStatus === 'claim requested' && (
+        {(currentStatus === 'claim_requested' || currentStatus === 'claimed') && (
+          <div className="space-y-2">
+            <div className="text-[11px] text-amber-700 bg-amber-50 p-2 rounded-xl font-bold flex flex-col gap-1">
+              <div className="flex items-center gap-1.5"><ShieldAlert size={14} /> NGO Claim Requested</div>
+              {pickupOtp && <span className="font-mono text-slate-700">Pickup OTP: {pickupOtp}</span>}
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onAccept}
+                className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-md transition-all cursor-pointer"
+              >
+                Approve Claim
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const reason = window.prompt('Enter reason for rejection:');
+                  if (reason !== null && reason.trim() !== '') {
+                    onReject(rawItem.id, reason.trim());
+                  }
+                }}
+                className="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <XCircle size={14} /> Reject
+              </button>
+            </div>
+          </div>
+        )}
+
+        {currentStatus === 'pickup_pending' && (
           <button
-            onClick={() => onAccept && onAccept(rawItem.id)}
-            className="w-full py-2.5 bg-amber-500 text-white font-bold text-xs rounded-xl hover:bg-amber-600 cursor-pointer transition-all shadow-sm animate-pulse"
+            type="button"
+            onClick={onVerifyClick}
+            className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
           >
-            Approve NGO Claim
+            <CheckCircle size={14} /> Verify Handover OTP
           </button>
         )}
 
-        {lowerStatus === 'pickup pending' && (
-          <button
-            onClick={() => onVerifyClick && onVerifyClick(rawItem)}
-            className="w-full py-2.5 bg-blue-600 text-white font-bold text-xs rounded-xl hover:bg-blue-700 cursor-pointer transition-all shadow-sm flex items-center justify-center gap-2"
-          >
-            <KeyRound size={14} /> Verify Handover OTP
-          </button>
+        {currentStatus === 'completed' && (
+          <div className="w-full py-2.5 bg-slate-100 text-slate-600 text-xs font-bold rounded-xl text-center">
+            Handover Completed
+          </div>
         )}
 
-        {lowerStatus === 'completed' && (
-          <div className="flex items-center justify-center gap-1 text-xs font-bold text-emerald-600 py-2 bg-emerald-50 rounded-xl">
-            <Check size={16} /> Handover Completed
+        {currentStatus === 'rejected' && (
+          <div className="w-full py-2.5 bg-rose-50 text-rose-600 text-xs font-bold rounded-xl text-center">
+            Claim Closed / Rejected
           </div>
         )}
       </div>
-
     </div>
   );
 }

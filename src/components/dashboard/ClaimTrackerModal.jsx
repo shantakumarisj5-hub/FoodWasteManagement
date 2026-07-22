@@ -20,7 +20,7 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
   // Derive title/restaurant cleanly from both casing conventions
   const foodTitle = donation?.food_type || donation?.foodType || donation?.title || 'Surplus Food Batch';
   const restaurantName = donation?.restaurant_name || donation?.restaurantName || 'Local Restaurant';
-  const expectedOtp = donation?.otp_code;
+
 
   const startNgoCamera = async () => {
     setCameraActive(true);
@@ -29,6 +29,7 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
       if (videoRef.current) videoRef.current.srcObject = stream;
     } catch (err) {
+      console.error('Camera capture error:', err);
       setErrorMessage("Could not secure live webcam stream tokens. Verify system browser device access permissions.");
       setCameraActive(false);
     }
@@ -60,39 +61,26 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
   const handleVerifyOTP = async (e) => {
     e.preventDefault();
     setErrorMessage('');
-
-    // If expectedOtp is passed from parent props, compare directly
-    if (expectedOtp) {
-      if (otpInput.trim() === String(expectedOtp).trim()) {
-        setCurrentSubStage('camera-inspection');
-        return;
-      } else {
-        setErrorMessage('Invalid OTP passcode. Please check the code provided on the NGO Pickup Pass.');
-        return;
-      }
-    }
-
-    // Fallback: Check direct against database
     setNetworkLoading(true);
+
     try {
       const { data, error } = await supabase
-        .from('donations')
-        .select('otp_code')
-        .eq('id', donation.id)
-        .single();
+        .rpc('verify_pickup_otp', { 
+          donation_id_param: donation.id, 
+          entered_otp: otpInput.trim() 
+        });
 
       if (error) throw error;
 
-      if (data && String(data.otp_code).trim() === otpInput.trim()) {
+      if (data === true) {
         setCurrentSubStage('camera-inspection');
       } else {
-        setErrorMessage('Invalid OTP passcode. Please verify with the pickup person.');
+        setErrorMessage('Invalid OTP passcode. Please check the code provided on the NGO Pickup Pass.');
       }
     } catch (err) {
+      console.error('OTP verification error:', err);
       setErrorMessage('Verification system offline. Please re-try.');
-    <p className={`text-xs ${someCondition ? 'text-emerald-600' : 'text-slate-600'} font-bold`}>
-    </p>
-    
+    } finally {
       setNetworkLoading(false);
     }
   };
@@ -106,13 +94,14 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
     try {
       const { error } = await supabase
         .from('donations')
-        .update({ status: 'Completed', condition_status: 'Verified Fresh and Collected' })
+        .update({ status: 'completed', condition_status: 'Verified Fresh and Collected' })
         .eq('id', donation.id);
 
       if (error) throw error;
       setCurrentSubStage('completed');
       if (onRefreshData) onRefreshData();
     } catch (err) {
+      console.error('Final acceptance error:', err);
       setErrorMessage("Database write failure: Could not complete transaction.");
     } finally {
       setNetworkLoading(false);
@@ -130,7 +119,7 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
       const { error } = await supabase
         .from('donations')
         .update({ 
-          status: 'Available', 
+          status: 'available', 
           condition_status: 'Rejected on PickUp',
           rejection_reason: rejectionNotes 
         })
@@ -140,6 +129,7 @@ export default function ClaimTrackerModal({ donation, onClose, onRefreshData }) 
       setCurrentSubStage('rejected');
       if (onRefreshData) onRefreshData();
     } catch (err) {
+      console.error('Final rejection database error:', err);
       setErrorMessage("Database record write error.");
     } finally {
       setNetworkLoading(false);

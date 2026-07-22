@@ -1,13 +1,7 @@
-import { motion } from 'framer-motion';
 import { Heart, ShieldCheck, ArrowRight, Activity, Building2, Store } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 export default function Landing() {
-  const fadeInUp = {
-    initial: { opacity: 0, y: 30 },
-    animate: { opacity: 1, y: 0 },
-    transition: { duration: 0.6, ease: "easeOut" }
-  };
 
   return (
     <div className="relative overflow-hidden bg-gradient-to-b from-rose-50/60 via-white to-pink-50/20 min-h-screen pt-24">

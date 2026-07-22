@@ -1,16 +1,19 @@
 import { useState, useRef, useEffect } from 'react';
-import { PlusCircle, Clock, Utensils, CheckCircle2, Camera, RefreshCw, ArrowLeft } from 'lucide-react';
+import { PlusCircle, Clock, Utensils, CheckCircle2, Camera, RefreshCw, ArrowLeft, Navigation } from 'lucide-react';
 import { supabase } from '../../config/supabaseClient';
 import { useAuth } from '../../context/AuthContext';
 
 export default function PostDonation({ editListing = null, onCancelEdit = null, onSuccessCallback = null }) {
-  const { userProfile } = useAuth();
+  const { user, userProfile } = useAuth();
   
   const [foodType, setFoodType] = useState('');
   const [restaurantName, setRestaurantName] = useState('');
   const [quantity, setQuantity] = useState('');
   const [location, setLocation] = useState('');
+  const [latitude, setLatitude] = useState(null);
+  const [longitude, setLongitude] = useState(null);
   const [expiresIn, setExpiresIn] = useState('');
+  const [preparedTime, setPreparedTime] = useState('');
   const [dietaryType, setDietaryType] = useState('Veg');
   
   // Camera & AI Vision States
@@ -22,40 +25,77 @@ export default function PostDonation({ editListing = null, onCancelEdit = null, 
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [locating, setLocating] = useState(false);
 
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
 
   // Pre-fill form if editing an existing donation listing
   useEffect(() => {
-    if (editListing) {
-      const rawType = editListing.food_type || '';
-      if (rawType.includes('[Veg]')) {
-        setDietaryType('Veg');
-        setFoodType(rawType.replace('🟢 [Veg]', '').trim());
-      } else if (rawType.includes('[Non-Veg]')) {
-        setDietaryType('Non-Veg');
-        setFoodType(rawType.replace('🔴 [Non-Veg]', '').trim());
-      } else {
-        setFoodType(rawType);
-      }
+    const timer = setTimeout(() => {
+      if (editListing) {
+        const rawType = editListing.food_type || '';
+        if (rawType.includes('[Veg]')) {
+          setDietaryType('Veg');
+          setFoodType(rawType.replace('🟢 [Veg]', '').trim());
+        } else if (rawType.includes('[Non-Veg]')) {
+          setDietaryType('Non-Veg');
+          setFoodType(rawType.replace('🔴 [Non-Veg]', '').trim());
+        } else {
+          setFoodType(rawType);
+        }
 
-      setRestaurantName(editListing.restaurant_name || userProfile?.orgName || '');
-      setQuantity(editListing.quantity || '');
-      setLocation(editListing.location || userProfile?.address || '');
-      setExpiresIn(editListing.expires_in || '');
-      setCapturedImage(editListing.food_image_data || null);
-      if (editListing.freshness_score) {
-        setAiResult({
-          status: editListing.condition_status || 'Fresh',
-          score: editListing.freshness_score || 90
-        });
+        setRestaurantName(editListing.restaurant_name || userProfile?.orgName || '');
+        setQuantity(editListing.quantity || '');
+        setLocation(editListing.location || userProfile?.address || '');
+        setLatitude(editListing.latitude || null);
+        setLongitude(editListing.longitude || null);
+        setExpiresIn(editListing.expires_in || '');
+        setPreparedTime(editListing.prepared_time || '');
+        setCapturedImage(editListing.food_image_data || null);
+        if (editListing.freshness_score) {
+          setAiResult({
+            status: editListing.condition_status || 'Fresh',
+            score: editListing.freshness_score || 90
+          });
+        }
+      } else if (userProfile) {
+        setRestaurantName(userProfile.orgName || '');
+        setLocation(userProfile.address || '');
+        if (userProfile.latitude) setLatitude(userProfile.latitude);
+        if (userProfile.longitude) setLongitude(userProfile.longitude);
       }
-    } else if (userProfile) {
-      setRestaurantName(userProfile.orgName || '');
-      setLocation(userProfile.address || '');
-    }
+    }, 0);
+    return () => clearTimeout(timer);
   }, [editListing, userProfile]);
+
+  // Geolocation handler for "Use My Current Location"
+  const handleUseCurrentLocation = () => {
+    if (!navigator.geolocation) {
+      setErrorMsg("Geolocation is not supported by your browser");
+      return;
+    }
+
+    setLocating(true);
+    setErrorMsg('');
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const lat = position.coords.latitude;
+        const lng = position.coords.longitude;
+        setLatitude(lat);
+        setLongitude(lng);
+        setLocation(`Lat: ${lat.toFixed(4)}, Lng: ${lng.toFixed(4)}`);
+        setLocating(false);
+      },
+      (error) => {
+        console.error(error);
+        setErrorMsg("Unable to retrieve your location. Please check GPS permissions.");
+        setLocating(false);
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  };
 
   const startCamera = async () => {
     setCameraActive(true);
@@ -119,17 +159,32 @@ export default function PostDonation({ editListing = null, onCancelEdit = null, 
     setErrorMsg('');
     setSuccess(false);
 
-    const formattedFoodName = `${dietaryType === 'Veg' ? '🟢 [Veg]' : '🔴 [Non-Veg]'} ${foodType}`;
+    const hoursMatch = String(expiresIn || '').match(/\d+/);
+    const expiryHours = hoursMatch ? Number(hoursMatch[0]) : 4;
+    const calculatedExpiry = new Date(Date.now() + expiryHours * 3600000).toISOString();
+    const formattedFoodName = `[${dietaryType}] ${foodType.trim()}`;
     const payload = {
+      title: foodType.trim(),
       food_type: formattedFoodName,
       restaurant_name: restaurantName,
       quantity: quantity,
+      pickup_address: location,
       location: location,
+      latitude: latitude,
+      longitude: longitude,
+      lat: latitude,
+      lng: longitude,
+      expires_at: calculatedExpiry,
       expires_in: expiresIn,
+      food_category: dietaryType,
+      prepared_time: preparedTime || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      image: capturedImage,
+      image_url: capturedImage,
       food_image_data: capturedImage,
       freshness_score: aiResult.score,
       condition_status: aiResult.status,
-      status: editListing ? editListing.status : 'Available',
+      status: editListing ? editListing.status.toLowerCase() : 'available',
+      user_id: user?.id || null,
     };
 
     try {
@@ -148,6 +203,7 @@ export default function PostDonation({ editListing = null, onCancelEdit = null, 
         setFoodType('');
         setQuantity('');
         setExpiresIn('');
+        setPreparedTime('');
         setCapturedImage(null);
         setAiResult(null);
       }
@@ -192,7 +248,7 @@ export default function PostDonation({ editListing = null, onCancelEdit = null, 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* CAMERA VERIFICATION */}
         <div className="space-y-2">
-          <label className="text-xs font-bold text-brand-dark uppercase tracking-wider block">Visual Inspection Capture</label>
+          <label className="text-xs font-bold text-brand-dark uppercase tracking-wider">Visual Inspection Capture</label>
           <div className="relative border-2 border-dashed border-slate-200 bg-slate-50 rounded-2xl overflow-hidden h-64 flex flex-col items-center justify-center p-4">
             {cameraActive && (
               <div className="absolute inset-0 bg-black">
@@ -259,7 +315,18 @@ export default function PostDonation({ editListing = null, onCancelEdit = null, 
 
         <div className="grid sm:grid-cols-2 gap-4">
           <div className="space-y-2">
-            <label className="text-xs font-bold text-brand-dark uppercase tracking-wider">Neighborhood Address</label>
+            <div className="flex justify-between items-center">
+              <label className="text-xs font-bold text-brand-dark uppercase tracking-wider">Neighborhood Address</label>
+              <button
+                type="button"
+                onClick={handleUseCurrentLocation}
+                disabled={locating}
+                className="text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2 py-1 rounded-lg border border-emerald-200 flex items-center gap-1 transition-all"
+              >
+                <Navigation size={12} className={locating ? "animate-spin" : ""} />
+                {locating ? "Detecting..." : "Use My Current Location"}
+              </button>
+            </div>
             <input type="text" required value={location} onChange={(e) => setLocation(e.target.value)} placeholder="e.g., PB Road, Davanagere" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm" />
           </div>
           <div className="space-y-2">
@@ -281,6 +348,16 @@ export default function PostDonation({ editListing = null, onCancelEdit = null, 
               <span className="w-2.5 h-2.5 rounded-full bg-rose-500" /> Non-Veg
             </button>
           </div>
+        </div>
+
+        <div className="space-y-2">
+          <label className="text-xs font-bold text-brand-dark uppercase tracking-wider">Prepared Time</label>
+          <input
+            type="time"
+            value={preparedTime}
+            onChange={(e) => setPreparedTime(e.target.value)}
+            className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+          />
         </div>
 
         <button type="submit" disabled={loading || aiAnalyzing || (aiResult && aiResult.status === 'Expired')} className="w-full py-4 bg-brand-dark text-white font-bold rounded-xl hover:bg-slate-800 transition-all text-sm flex items-center justify-center gap-2 disabled:opacity-40">

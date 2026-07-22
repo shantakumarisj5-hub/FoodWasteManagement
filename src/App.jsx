@@ -10,6 +10,9 @@ import Register from './pages/auth/Register';
 import ProtectedRoute from './components/routes/ProtectedRoute';
 import { AuthProvider } from './context/AuthContext';
 import AvailableDonations from './pages/donations/AvailableDonations';
+import RestaurantDashboard from './pages/restaurant/RestaurantDashboard';
+import NgoDashboard from './pages/ngo/NgoDashboard';
+import { USER_ROLES } from './constants/auth';
 
 export default function App() {
   return (
@@ -24,10 +27,21 @@ export default function App() {
               <Route path="/contact" element={<Contact />} />
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
-              <Route path="/donations" element={<AvailableDonations />} />
-              {/* Authenticated Dashboard Hub */}
+              
               <Route element={<ProtectedRoute />}>
                 <Route path="/dashboard" element={<DashboardHub />} />
+              </Route>
+
+              <Route element={<ProtectedRoute allowedRoles={[USER_ROLES.RESTAURANT]} />}>
+                <Route path="/dashboard/restaurant" element={<RestaurantDashboard />} />
+              </Route>
+
+              <Route element={<ProtectedRoute allowedRoles={[USER_ROLES.NGO]} />}>
+                <Route path="/dashboard/ngo" element={<NgoDashboard />} />
+              </Route>
+
+              <Route element={<ProtectedRoute allowedRoles={[USER_ROLES.RESTAURANT, USER_ROLES.NGO]} />}>
+                <Route path="/donations" element={<AvailableDonations />} />
               </Route>
               
               <Route path="*" element={<NotFound />} />
@@ -37,4 +51,4 @@ export default function App() {
       </Router>
     </AuthProvider>
   );
-} 
+}
