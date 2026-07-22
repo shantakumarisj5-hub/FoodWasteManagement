@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   Search, 
   RefreshCw, 
@@ -55,6 +55,7 @@ export default function RestaurantDashboard() {
   const [viewMode, setViewMode] = useState('grid'); 
 
   const [userLocationCoords, setUserLocationCoords] = useState([13.4674, 75.9218]); 
+  const userLocationRef = useRef([13.4674, 75.9218]);
   const [selectedDestination, setSelectedDestination] = useState(null);
 
   const [showPostModal, setShowPostModal] = useState(false);
@@ -88,7 +89,9 @@ export default function RestaurantDashboard() {
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (position) => {
-          setUserLocationCoords([position.coords.latitude, position.coords.longitude]);
+          const coords = [position.coords.latitude, position.coords.longitude];
+          userLocationRef.current = coords;
+          setUserLocationCoords(coords);
         },
         (err) => {
           console.warn('Geolocation access denied', err);
@@ -105,16 +108,18 @@ export default function RestaurantDashboard() {
       if (!user) return;
       const { data, error } = await supabase
         .from('donations')
-        .select('*')
+        .select('id,title,food_type,restaurant_name,quantity,pickup_address,location,expires_at,expires_in,food_category,prepared_time,image,image_url,food_image_data,user_id,status,lat,lng,latitude,longitude,created_at,claimed_by,claimed_at,ngo_lat,ngo_lng,ngo_latitude,ngo_longitude,ngo_id,ngo_name,ngo_phone,rejection_reason,otp_code,pickup_otp,condition_status,completed_at')
         .eq('user_id', user.id)
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .limit(100);
 
       if (error) throw new Error(error.message);
+      const [fallbackLat, fallbackLng] = userLocationRef.current;
       
       const processedData = (data || []).map((item, idx) => ({
         ...item,
-        lat: item.lat || userLocationCoords[0] + (Math.sin(idx) * 0.02),
-        lng: item.lng || userLocationCoords[1] + (Math.cos(idx) * 0.02),
+        lat: item.lat || fallbackLat + (Math.sin(idx) * 0.02),
+        lng: item.lng || fallbackLng + (Math.cos(idx) * 0.02),
       }));
 
       setDonations(processedData);
@@ -123,13 +128,10 @@ export default function RestaurantDashboard() {
     } finally {
       setLoading(false);
     }
-  }, [user, userLocationCoords]);
+  }, [user]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchDonations(false);
-    }, 0);
-    return () => clearTimeout(timer);
+    fetchDonations(false);
   }, [fetchDonations]);
 
   const handleFileUpload = (e) => {
@@ -221,7 +223,8 @@ export default function RestaurantDashboard() {
       setFoodType(''); setRestaurantName(''); setQuantity(''); setLocation('');
       setPreparedTime(''); setFoodCategory('Veg'); setFoodImage(null); setPostLat(null); setPostLng(null);
       setShowPostModal(false);
-      await fetchDonations(true);
+      setDonations((current) => [newBatch, ...current]);
+      fetchDonations(false);
     } catch (err) {
       alert(`Error: ${err.message}`);
     } finally {
@@ -234,26 +237,28 @@ export default function RestaurantDashboard() {
     try {
       const item = donations.find(d => d.id === id);
       const fallbackOtp = item?.otp_code || item?.pickup_otp || generatePickupOtp();
-      const { data: generatedOtp, error } = await supabase
-        .rpc('approve_claim', { donation_id_param: id });
-      if (error) {
-        const approvalPayload = { status: 'pickup_pending', otp_code: fallbackOtp, pickup_otp: fallbackOtp };
-        let { error: updateError } = await supabase
+      const approvalPayload = { status: 'pickup_pending', otp_code: fallbackOtp, pickup_otp: fallbackOtp };
+      let { error: updateError } = await supabase
+        .from('donations')
+        .update(approvalPayload)
+        .eq('id', id);
+
+      if (updateError && /otp_code|pickup_otp/i.test(updateError.message || '')) {
+        ({ error: updateError } = await supabase
           .from('donations')
-          .update(approvalPayload)
-          .eq('id', id);
-
-        if (updateError && /otp_code|pickup_otp/i.test(updateError.message || '')) {
-          ({ error: updateError } = await supabase
-            .from('donations')
-            .update({ status: 'pickup_pending' })
-            .eq('id', id));
-        }
-
-        if (updateError) throw updateError;
+          .update({ status: 'pickup_pending' })
+          .eq('id', id));
       }
-      await fetchDonations(true);
-      alert(`Claim Approved! Secure Handover OTP: ${generatedOtp || fallbackOtp}`);
+
+      if (updateError) throw updateError;
+
+      setDonations((current) =>
+        current.map((donation) =>
+          donation.id === id ? { ...donation, status: 'pickup_pending', otp_code: fallbackOtp, pickup_otp: fallbackOtp } : donation
+        )
+      );
+      fetchDonations(false);
+      alert(`Claim Approved! Secure Handover OTP: ${fallbackOtp}`);
     } catch (err) {
       alert(`Error: ${err.message}`);
     } finally {
@@ -281,7 +286,27 @@ export default function RestaurantDashboard() {
         })
         .eq('id', id);
       if (error) throw error;
-      await fetchDonations(true);
+      setDonations((current) =>
+        current.map((donation) =>
+          donation.id === id
+            ? {
+                ...donation,
+                status: 'rejected',
+                rejection_reason: reason || 'No reason provided by restaurant',
+                claimed_by: null,
+                claimed_at: null,
+                ngo_lat: null,
+                ngo_lng: null,
+                ngo_latitude: null,
+                ngo_longitude: null,
+                ngo_id: null,
+                ngo_name: null,
+                ngo_phone: null
+              }
+            : donation
+        )
+      );
+      fetchDonations(false);
       alert('Claim rejected successfully.');
     } catch (err) {
       alert(`Error: ${err.message}`);
@@ -349,9 +374,21 @@ export default function RestaurantDashboard() {
       }
 
       alert('Donation marked as Completed successfully!');
+      setDonations((current) =>
+        current.map((donation) =>
+          donation.id === donationId
+            ? {
+                ...donation,
+                status: 'completed',
+                condition_status: 'Verified Fresh and Collected',
+                completed_at: new Date().toISOString()
+              }
+            : donation
+        )
+      );
       setOtpInputModal(null); 
       setEnteredOtp('');
-      await fetchDonations(true);
+      fetchDonations(false);
     } catch (err) {
       alert(`Verification Error: ${err.message}`);
     } finally {
